@@ -1,0 +1,13 @@
+exec(open('work/act1.py',encoding='utf8').read().split('edit("stage.py"')[0])
+edit('shaders/open_model.frag','if(mat==121 && tm>=304.63)','if((mat==121 || mat==127 || mat==128 || mat==131 || mat==132) && tm>=235.616)')
+edit('shaders/open_model.frag','float spread=.040*sqrt','float spread=.020*sqrt')
+edit('shaders/open_model.frag','vec3(.099,.322,.503)','vec3(.114,.273,.365)')
+edit('shaders/open_model.frag','wet=max(wet,1.-smoothstep(spread-.002,spread+.002,d));','wet=max(wet,smoothstep(start,start+.078,tm)*(1.-smoothstep(spread-.003,spread+.005,d)));')
+edit('shaders/open_model.frag','col=(dye+fiber)*(.55+.53*max(0.,dot(N,normalize(vec3(-.66,.54,.41)))))*(1.-.70*wet)+rim*moonlight*.14;', 'col=(col*vec3(.44,.62,.76)+(dye+fiber)*(.23+.39*max(0.,dot(N,normalize(vec3(-.66,.54,.41))))))*(1.-.46*wet)+rim*moonlight*.10;')
+edit('shaders/witness.glsl','*water*.39','*water*.21')
+edit('shaders/witness.glsl','vec3(.29,.298,.36)+vec3(.88,.66,.51)','vec3(.26,.262,.322)+vec3(.71,.56,.449)')
+edit('assemble.py',"pieces=[('intro',0,1407),('duet',1407,4072),('cascade',4072,5386),('after',5386,20109)]","""pieces=[('intro',0,1407),('invite',1407,2438),('approved',2438,3580),('figure',3580,4072),
+        ('cascade',4072,5386),('recital',5386,8678),('memory',8678,14137),('answer',14137,20109)]""")
+edit('assemble.py',"out='琵琶行-江上相逢.mp4'","out='琵琶行-灯下江声.mp4'")
+edit('assemble.py','title=琵琶行 · 江上相逢','title=琵琶行 · 灯下江声')
+edit('assemble.py',"call([sys.executable,'film.py','--from-sec',a/60", "call([sys.executable,'film.py','--samples',4 if name=='approved' else 3 if name=='figure' else 2,'--from-sec',a/60")

@@ -1,0 +1,8 @@
+from pathlib import Path
+exec(Path('setup_next.py').read_text().split("edit('film.py'")[0])
+edit('film.py',[('import passage,movement,drumming','import passage,movement,drumming,jets'),('dust=passage.spray(t)',"dust=jets.water(t) if name=='silver' else passage.spray(t)")])
+edit('passage.py',[('vessel splash stand','vessel stand'),('(.003+.011*q','(.005+.014*q')])
+edit('motifs.py',[('np.linspace(0,1,63)] for v in np.linspace(-.85,.85,77)','np.linspace(0,1,226)] for v in np.linspace(-.85,.85,132)'),('gold if i%7==0 else red,214+(s==1),3','gold if i%7==0 else red,322+(s==1),4')])
+edit('shaders/motion.glsl',[('tag==214||tag==215','tag==214||tag==215||tag==322||tag==323'),('float s=tag==214?-1.:1.;','float s=(tag==214||tag==322)?-1.:1.;'),('float tear=1.-exp(-u*5.6);','float tear=1.-exp(-u*3.6);\n        if(tag>=322 && u<=0.)p.z-=.18;'),('if(mat==63)p.x-=.38*(1.2-p.y);','if(mat==63){float w=max(0.,1.21-p.y);p.x-=.69*w;p.y+=w*(.39+.089*sin(g+4.*w));}'),('if(mat==66){p.x+=.49*max(0.,p.y-1.55);p.y+=.04*cos(g);}','if(mat==66){p.x+=.37*max(0.,p.y-1.52);p.y-=.04+.028*cos(g);}')])
+edit('shaders/fabrics.glsl',[('col+=vec3(.28,.17,.073)*floss','if(mat==214||mat==215){\n                float twill=.49+.24*cos(local.y*1810.)+.21*cos(local.x*1510.+local.y*230.);\n                float ridge=.5+.48*cos(local.x*9.3+local.y*4.1+tm*2.8);\n                col=(dye*(.36+.83*ridge)+vec3(.65,.27,.19)*pow(ridge,11.))*(.81+.24*twill+.06*noise(local.xy*780.));\n                floss*=.19;\n            }\n            col+=vec3(.28,.17,.073)*floss')])
+edit('shaders/stream.glsl',[('col=mix(col,rose,edge);','rose*=.76+.21*noise(p*201.)+.09*cos(petal.y*31.+1.8*petal.x);\n        col=mix(col,rose,edge);'),('float crack=exp(-tile.y*96.);','float crack=.53*exp(-tile.y*117.);')])

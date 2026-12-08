@@ -1,0 +1,11 @@
+if(stage==28.||stage==29.){
+    float angle=atan(ray.z,ray.x);
+    vec3 sky=mix(vec3(.794,.86,.918),vec3(.412,.695,.867),smoothstep(-.031,.44,ray.y));
+    for(int n=0;n<3;n++){
+        float depth=float(n);
+        float hill=.142-.063*depth+.086*fb(vec2(angle*9.,depth*7.4))+.052*sin(.66*depth+angle*14.);
+        sky=mix(sky,vec3(.575,.711,.761)-depth*vec3(.079,.062,.068),.47*(1.-smoothstep(hill-.003,hill+.007,ray.y)));
+    }
+    if(stage==29.)sky=env(ray);
+    result=vec4(sky,200.);gl_FragDepth=1.;return;
+}

@@ -1,0 +1,6 @@
+exec(open('work/act1.py',encoding='utf8').read().split('edit("stage.py"')[0])
+edit('anatomy.py','spread=(1 if j else -1)*[.39,.29,.01,-.18,-.31][i]','spread=(1 if j or t>59.67 else -1)*[.39,.29,.01,-.18,-.31][i]')
+edit('anatomy.py','[17,39,48,52,57][i])-.39*off','[24,44,58,68,74][i])-(.31 if i==1 else .06)*off')
+edit('shaders/stream.glsl','vec3(.42,.307,.195)','vec3(.24,.228,.205)')
+edit('story.py','C(-1.61,0,2.67,23,34,-12)','C(-1.61,0,2.24,51,23,-12)')
+edit('shaders/open_model.frag','    // TIMBER','    if(mat==315)col=vec3(.88,.617,.279)*(.65+.36*abs(N.y))+vec3(.34)*spec;\n    // TIMBER')

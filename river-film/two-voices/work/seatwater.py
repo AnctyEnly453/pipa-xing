@@ -1,0 +1,7 @@
+exec(open('work/arrange.py',encoding='utf8').read().split("edit('embrace.py'")[0])
+edit('shaders/maple.vert','peg=vec3(x,.465+','peg=vec3(x,.454+')
+edit('shaders/maple.vert','(.0052+.008*','(.0097+.011*')
+edit('drumming.py','+.014,1.62','+.005,1.62')
+edit('drumming.py','.009+.008*pts[:,3]','.013+.010*pts[:,3]')
+edit('take.py','focus=.38+.08*u,aperture=.007','focus=.39+.11*u,aperture=.0038')
+edit('embrace.py','matrices,tip=digit(hand,k,curl,spread[k])','fan=spread[k]-(.21*flex[k] if hand==0 and k==0 else 0.)\n            matrices,tip=digit(hand,k,curl,fan)')

@@ -1,0 +1,264 @@
+from pathlib import Path
+import os,subprocess,time,argparse
+os.chdir(Path(__file__).resolve().parent)
+import numpy as np
+import moderngl as gl
+from PIL import Image,ImageDraw
+import story, stage, player, captions, anatomy
+from functools import lru_cache
+from ornament import inlay
+import phrasing,glance,pendants
+rng=np.random.default_rng(411)
+full="""out vec2 uv;
+void main(){
+    uv=vec2(float((gl_VertexID<<1)&2),float(gl_VertexID&2));
+    gl_Position=vec4(2.*uv-1.,0.,1.);
+}"""
+def read(name):return Path('shaders',name).read_text()
+base='#version 330\n'+read('base.glsl')+'\n'+read('narrative.glsl')+'\n'
+ctx=gl.create_standalone_context()
+def program(v,f):
+    pr=ctx.program(vertex_shader=base+v,fragment_shader=base+f)
+    slots=['grit','panorama','ornament','reflection','windowTex','picture','lettering','shadowMap','nacre','manuscript','skinMap','hairMap','browMap','lashMap']
+    for j,k in enumerate(slots):
+        if k in pr:pr[k]=j
+    return pr
+def uniform(pr,values):
+    for k,v in values.items():
+        if k in pr:pr[k]=tuple(v) if isinstance(v,np.ndarray) else v
+
+class Engine:
+    def __init__(self,w,h):
+        self.size=(w,h)
+        self.jitter=(0.,0.)
+        self.world=program(full,read('world.glsl'))
+        self.model=program(read('open_model.vert').replace('// ACTING',read('acting.glsl')).replace('// PLAYER',read('motion.glsl')).replace('// ABOARD',read('aboard.glsl')).replace('// MIMIC',read('mimic.glsl')),read('open_model.frag').replace('// COAT',read('coat.glsl')).replace('// FABRICS',read('fabrics.glsl')).replace('// PORTRAIT',read('skin.glsl')).replace('// TIMBER',read('timber.glsl')))
+        self.particle=program(read('particle.vert'),read('particle.frag'))
+        self.post=program(full,read('post.glsl').replace('// VERSE', read('verse.glsl')))
+        self.mix=program(full,"in vec2 uv;uniform sampler2D picture; uniform float weight;out vec4 result; void main(){result=texture(picture,uv)*weight;}")
+        self.blank={p:ctx.vertex_array(p,[]) for p in [self.world,self.post,self.mix]}
+        self.tex=[]
+        noise=ctx.texture((256,256),3,rng.integers(0,256,(256,256,3),dtype=np.uint8).tobytes())
+        noise.build_mipmaps()
+        self.tex.append(noise)
+        noise.use(0)
+        sky=program(full,read('sky.glsl'))
+        pano=ctx.texture((8192,3072),4,dtype='f1')
+        self.tex.append(pano)
+        target=ctx.framebuffer(pano)
+        target.use()
+        ctx.vertex_array(sky,[]).render(vertices=3)
+        pano.build_mipmaps()
+        pano.use(1)
+        textures=[(2,captions.credit()),(6,captions.words()),(8,inlay()),(9,captions.ink())]
+        for i,name in enumerate(['skin','hair','brow','lash']):
+            textures.append((10+i,Image.open('assets/anatomy/'+name+'.png').convert('RGBA')))
+        for slot,im in textures:
+            tx=ctx.texture(im.size,4,im.transpose(Image.Transpose.FLIP_TOP_BOTTOM).tobytes())
+            tx.repeat_x=tx.repeat_y=False
+            tx.build_mipmaps()
+            tx.anisotropy=8.0
+            self.tex.append(tx)
+            tx.use(slot)
+        self.mesh={}
+        self.pbuffer=ctx.buffer(reserve=240000,dynamic=True)
+        self.pvao=ctx.vertex_array(self.particle,[(self.pbuffer,'3f 1f 1f 1f /i','pos','radius','kind','spin')])
+        def frame(dtype='f2'):
+            col=ctx.texture(self.size,4,dtype=dtype)
+            col.repeat_x=col.repeat_y=False
+            depth=ctx.depth_renderbuffer(self.size)
+            return ctx.framebuffer(col,depth)
+        self.ref=frame()
+        self.raw=frame()
+        self.window=frame()
+        self.out=frame('f1')
+        self.sum=frame('f2')
+        self.ref.color_attachments[0].use(3)
+        self.window.color_attachments[0].use(4)
+        ctx.depth_func='<='
+        self.lightDepth=ctx.depth_texture((1536,1536))
+        self.lightDepth.compare_func=''
+        self.lightBuffer=ctx.framebuffer(depth_attachment=self.lightDepth)
+        self.lightDepth.use(7)
+        self.haveWindow=False
+    def drops(self,data):
+        self.pbuffer.write(data.astype(np.float32).tobytes())
+        self.pvao.render(gl.TRIANGLE_STRIP,vertices=4,instances=len(data))
+    def model_for(self,name):
+        if name not in self.mesh:
+            cache=Path('work',name+'.npy')
+            source=stage.registry[name]
+            if not cache.exists() or Path(source.__module__+'.py').stat().st_mtime>cache.stat().st_mtime:
+                np.save(cache,source().array())
+            buf=ctx.buffer(np.load(cache).tobytes())
+            layout=('3f 3f 3f 1f 3f','pos','norm','color','tag','articulation') if name=='actor' else ('3f 3f 3f 1f','pos','norm','color','tag')
+            self.mesh[name]=ctx.vertex_array(self.model,[(buf,*layout)])
+        return self.mesh[name]
+
+    def cast(self,objects,t):
+        for name in objects:
+            va=self.model_for(name)
+            if name=='horse':
+                for i in range(5 if t<150 else 2):
+                    self.model['horseIndex'].value=float(i)
+                    va.render()
+            elif name=='veil':
+                ctx.enable(gl.BLEND)
+                ctx.blend_func=(gl.SRC_ALPHA,gl.ONE_MINUS_SRC_ALPHA,gl.ZERO,gl.ONE)
+                va.render()
+                ctx.disable(gl.BLEND)
+            else:va.render()
+
+    def draw(self,t,index,target,reflection=False):
+        name=story.shots[index][1]
+        cam=story.camera(t,index,reflection)
+        if reflection:name='salon' if name!='oldGlass' else 'tears'
+        settings=stage.settings(t,name)
+        look,objects=stage.stages[name]
+        p,phase=story.note(t)
+        if 'mirror' in objects:self.draw(t,index,self.window,True)
+        offset=settings['visitorShift']
+        if name=='silkDance':
+            self.model['train'].write(phrasing.trails(t))
+        scene=name if name in stage.phrased else ''
+        if 'woman' in objects:self.model['digits'].write(anatomy.fingers(round(t*60),scene))
+        if 'woman' in objects or 'lute' in objects:
+            self.model['playerBones'].write(rig(round(t*60),look,'woman' not in objects,scene))
+        if 'woman' in objects:
+            bone=np.frombuffer(rig(round(t*60),look,False,scene),np.float32).reshape(-1,4,4)[1].T
+            eyeControl,emotion=glance.controls(t,bone[:3,:3])
+            self.model['gravity'].write(pendants.directions(t,name))
+            self.model['eyes']=eyeControl
+            self.model['feeling']=emotion
+        if name in ('arrival','heldBreath','bowHead'):
+            eyePoint=(bone@np.array([.062,.146,.021,1.]))[:3]
+            cam['focus']=float(np.dot(eyePoint-cam['eye'],cam['ahead']))
+        if 'host' in objects:
+            bones=host(round(t*60),name,look==9)
+            self.model['joints'].write(bones)
+        pos=np.array(settings['lamplight'])-cam['eye']
+        z=max(.001,np.dot(pos,cam['ahead']))
+        lamp=(.5+.5*np.dot(pos,cam['rightward'])/z/cam['focal']*self.size[1]/self.size[0],.5+.5*np.dot(pos,cam['upward'])/z/cam['focal'])
+        u=settings['penProgress']
+        col=16*u
+        stroke=col%1
+        fade=.5-.5*np.cos(2*np.pi*stroke)
+        nib=(1.04-2.08*u+.012*np.sin(col*29.),.008+.08*max(0.,np.sin((stroke-.72)*6.28)),-.293+.61*fade)
+        if name=='written':nib=(-.968,.019+.06*(t-320.78),.218)
+        options=dict(showLyrics=float(not reflection),size=self.size,jitter=self.jitter,tm=t,
+             beat=p,lampOn=.89 if 'skiff' in objects else 0.,lamp=lamp,flipY=1.,penAt=nib,**cam,**settings,**captions.config(t))
+        for pr in (self.world,self.model,self.particle,self.post):uniform(pr,options)
+        ctx.enable_only(gl.DEPTH_TEST)
+        self.lightBuffer.use()
+        self.lightBuffer.clear()
+        self.model['shadowPass']=1
+        self.cast([n for n in objects if n in ('woman','styled','actor','lute')],t)
+        self.model['shadowPass']=0
+        self.ref.use();self.ref.clear()
+        if look in (0,5,7,9) or name in ('charge','silver'):
+            self.model['flipY']=-1.
+            self.cast(objects,t)
+            self.model['flipY']=1.
+        self.raw.use();self.raw.clear()
+        self.blank[self.world].render(vertices=3)
+        self.cast(objects,t)
+        dust=stage.particles(t,name,cam,settings['warmth'])
+        if dust is not None:self.drops(dust)
+        ctx.enable_only(0)
+        tex=self.raw.color_attachments[0]
+        tex.build_mipmaps()
+        tex.use(5)
+        target.use()
+        self.blank[self.post].render(vertices=3)
+
+    def pixels(self,t,samples):
+        j=story.index(t)
+        old=story.shots[j-1][1]
+        new=story.shots[j][1]
+        dt=t-story.times[j]
+        duration=.0
+        if new in ('capital','glass','oldGlass','dream','ash','moon','hut','capitalDusk','written','farewell','cold','marriage','alone'):duration=.32
+        if new=='silver' or new=='hush':duration=.21
+        if new in ('shutOut','leftBehind','bowHead','silkDance','flourish'):duration=.24
+        if old=='master':duration=0
+        mixed=dt<duration and j>0
+        if samples==1 and not mixed:
+            self.jitter=(0.,0.)
+            self.draw(t,j,self.out)
+            return self.out.read(components=3,alignment=1)
+        weights=[(j,1.)]
+        if mixed:
+            u=dt/duration
+            u=u*u*(3-2*u)
+            weights=[(j,u),(j-1,1.-u)]
+        self.sum.use();self.sum.clear()
+        for index,weight in weights:
+            for n in range(samples):
+                clock=t+((n+.5)/samples-.5)*.010
+                self.jitter=[(-.26,.24),(.26,-.24),(-.27,-.24),(.27,.24)][n%4]
+                self.draw(clock,index,self.out)
+                self.sum.use()
+                ctx.enable_only(gl.BLEND)
+                ctx.blend_func=(gl.ONE,gl.ONE)
+                self.out.color_attachments[0].use(5)
+                self.mix['weight'].value=weight/samples
+                self.blank[self.mix].render(vertices=3)
+        return self.sum.read(components=3,alignment=1)
+    def still(self,t):
+        return Image.frombytes('RGB',self.size,self.pixels(t,1)).transpose(Image.Transpose.FLIP_TOP_BOTTOM)
+
+@lru_cache(maxsize=6)
+def rig(t,look,solo,scene):
+    if scene:
+        return phrasing.pose(t/60.,scene,anatomy.shape(t/60.)[1]).transpose(0,2,1).tobytes()
+    pulse,phase=story.note(t/60.)
+    return player.rig(t/60.,pulse,phase,solo,look).transpose(0,2,1).tobytes()
+@lru_cache(maxsize=6)
+def host(t,name,house):
+    b=stage.listener(t/60.,stage.shift(t/60.,name),house)
+    return np.concatenate([b,b]).transpose(0,2,1).tobytes()
+
+def segment(engine,first,last,out,samples=2):
+    first,last=round(first*60),round(last*60)
+    w,h=engine.size
+    args=['ffmpeg','-loglevel','error','-y','-f','rawvideo','-pix_fmt','rgb24','-s',f'{w}x{h}','-r','60','-i','-','-an',
+          '-vf','vflip,scale=out_color_matrix=bt709,format=yuv420p','-c:v','h264_nvenc','-preset','p5','-rc','vbr','-cq','21','-b:v','0',
+          '-maxrate','16M','-bufsize','32M','-g','120','-bf','2','-colorspace','bt709','-color_primaries','bt709','-color_trc','bt709',str(out)]
+    proc=subprocess.Popen(args,stdin=subprocess.PIPE)
+    try:
+        for n in range(first,last):
+            proc.stdin.write(engine.pixels(n/60,samples))
+            if n%900==0:print('frame',n,flush=True)
+    finally:
+        proc.stdin.close()
+        if proc.wait()!=0:raise RuntimeError('encode failed')
+def contact(engine):
+    sample=[]
+    for j,(t,name,_) in enumerate(story.shots[:-1]):
+        if name=='master':continue
+        sec=t+.52*(story.times[j+1]-t)
+        sample.append((sec,name))
+    for page in range((len(sample)+23)//24):
+        subset=sample[page*24:page*24+24]
+        sheet=Image.new('RGB',(1200,150*((len(subset)+3)//4)))
+        pen=ImageDraw.Draw(sheet)
+        for n,(sec,name) in enumerate(subset):
+            print(name,flush=True)
+            im=engine.still(sec)
+            im.save(f'work/view-{sec:.0f}.jpg',quality=96)
+            x=(n%4)*300;y=(n//4)*150
+            sheet.paste(im.resize((300,135)),(x,y))
+            pen.text((x+3,y+135),f'{sec:.2f} {name}')
+        sheet.save(f'work/story-{page}.jpg',quality=95)
+if __name__=='__main__':
+    ap=argparse.ArgumentParser()
+    ap.add_argument('--contact',action='store_true')
+    ap.add_argument('--from-sec',type=float,default=story.OPEN)
+    ap.add_argument('--to-sec',type=float,default=story.VERSE)
+    ap.add_argument('--out',default='work/part.mp4')
+    ap.add_argument('--samples',type=int,default=2)
+    args=ap.parse_args()
+    Path('work').mkdir(exist_ok=True)
+    engine=Engine(*( (900,406) if args.contact else (1920,864)))
+    if args.contact:contact(engine)
+    else:segment(engine,args.from_sec,args.to_sec,args.out,args.samples)
